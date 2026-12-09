@@ -46,6 +46,8 @@ const esperados = (S, fecha, items, turno) => ALL_KEYS.filter(k => k[0] === S &&
   (!NUEVOS15[k] || String(fecha) >= NUEVOS15[k]) &&
   (!SOLO[k] || String(fecha) < QUITADOS_DESDE || (SOLO[k].dias.includes(diaSemana(fecha)) && (!turno || SOLO[k].turnos.includes(turno)))))));
 const MAX_FOTOS = 4;
+/* v15 (09-12-2026): los hallazgos los cierra solo quien tiene «Cierra hallazgos» (cierra: true en _datos/acceso.json; Benja: «que solo
+   pueda Rafa»), y al cerrar se puede subir una foto de la solución (POST /api/admin/foto; seguimiento.foto). */
 const MAX_FOTO = 1_500_000;
 const MAX_JSON = 60_000;
 
@@ -228,13 +230,16 @@ async function handleAdmin(req, env, h, url, path) {
   if (!quien) return json({ error: "sesion", mensaje: "Tu sesión no es válida o venció. Vuelve a iniciar sesión." }, 401, h);
   const p = quien.correo.endsWith("@puduhue.cl") ? (await acceso(env)).find(x => x.correo === quien.correo) : null;
   if (!p) return json({ error: "sin_acceso", correo: quien.correo, mensaje: "Esta cuenta no está en la lista de personas autorizadas." }, 403, h);
-  const yo = { nombre: p.nombre || quien.nombre, correo: p.correo, rol: p.rol, salas: p.salas || [] };
+  const yo = { nombre: p.nombre || quien.nombre, correo: p.correo, rol: p.rol, salas: p.salas || [], cierra: p.cierra === true }; /* v15: cierra hallazgos */
   const esAdmin = yo.rol === "admin";
   const salas = await todasSalas(env);
   const visibles = salas.filter(s => s.activa !== false && (yo.rol !== "enc" || yo.salas.includes(s.id)));
   const pub = s => ({ id: s.id, nombre: s.nombre, predio: s.predio || "", activa: s.activa !== false, desde: s.desde || "", administrador: s.administrador || "", ...(esAdmin ? { clave: s.clave } : {}) });
 
-  if (req.method === "GET" && path === "/api/admin/yo") return json({ yo, salas: (esAdmin ? salas : visibles).map(pub), hoy: hoyChile() }, 200, h);
+  if (req.method === "GET" && path === "/api/admin/yo") { /* v15: quiénes cierran hallazgos (para decirlo en la app) */
+    const cierran = (await acceso(env)).filter(x => x.cierra === true).map(x => x.nombre || x.correo);
+    return json({ yo, salas: (esAdmin ? salas : visibles).map(pub), hoy: hoyChile(), cierran }, 200, h);
+  }
 
   if (req.method === "GET" && path === "/api/admin/registros") {
     const meses = (url.searchParams.get("meses") || "").split(",").filter(m => /^\d{4}-\d{2}$/.test(m)).slice(0, 3);
@@ -253,18 +258,34 @@ async function handleAdmin(req, env, h, url, path) {
     return new Response(r.body, { headers: { ...h, "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=86400" } });
   }
 
+  /* v15: solo quien tiene «Cierra hallazgos» (cierra: true en la lista de acceso) cierra un hallazgo y sube la foto de la solución */
+  const soloCierra = () => yo.cierra ? null : json({ error: "permiso", mensaje: "Solo quien tiene permiso para cerrar hallazgos puede hacerlo." }, 403, h);
+  if (req.method === "POST" && path === "/api/admin/foto") {
+    const no = soloCierra(); if (no) return no;
+    const sala = visibles.find(s => s.id === url.searchParams.get("salaId")), fecha = url.searchParams.get("fecha") || "", turno = url.searchParams.get("turno"), item = url.searchParams.get("item"), id = url.searchParams.get("id") || "";
+    if (!sala) return json({ error: "permiso", mensaje: "No tienes acceso a esa sala." }, 403, h);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || !["AM", "PM"].includes(turno) || !ALL_KEYS.includes(item) || !/^[a-z0-9]{6,24}$/.test(id)) return json({ error: "datos", mensaje: "Foto inválida." }, 400, h);
+    const buf = await req.arrayBuffer(), u8 = new Uint8Array(buf.slice(0, 3));
+    if (buf.byteLength > MAX_FOTO || buf.byteLength < 1000 || u8[0] !== 0xFF || u8[1] !== 0xD8) return json({ error: "datos", mensaje: "La foto no es válida o es muy grande." }, 400, h);
+    const ruta = `${carpetaFotos(sala, fecha)}/${fecha}_${turno}_${item}_sol_${id}.jpg`;
+    await gPut(env, ruta, buf, "image/jpeg");
+    return json({ ok: true, ruta }, 200, h);
+  }
   if (req.method === "POST" && path === "/api/admin/hallazgo") {
+    const no = soloCierra(); if (no) return no;
     let d; try { d = await req.json(); } catch { return json({ error: "datos" }, 400, h); }
     const sala = visibles.find(s => s.id === d.salaId);
     if (!sala) return json({ error: "permiso", mensaje: "No tienes acceso a esa sala." }, 403, h);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(d.fecha || "") || !["AM", "PM"].includes(d.turno) || !ALL_KEYS.includes(d.item)) return json({ error: "datos", mensaje: "Datos inválidos." }, 400, h);
     const nota = limpiar(d.nota, 1000);
     if (!nota) return json({ error: "datos", mensaje: "Escribe qué se hizo para solucionarlo." }, 400, h);
+    const pre = carpetaFotos(sala, d.fecha) + "/";
+    if (d.foto && (typeof d.foto !== "string" || !d.foto.startsWith(pre) || d.foto.includes("..") || !/\.jpg$/.test(d.foto))) return json({ error: "datos", mensaje: "Foto inválida." }, 400, h);
     let seg;
     await actualizarJson(env, rutaMes(sala.id, d.fecha.slice(0, 7)), m => {
       const r = m?.registros?.[`${d.fecha}_${d.turno}`];
       if (!r || r.items?.[d.item]?.estado !== "NC") { const e = new Error("El hallazgo ya no existe."); e.status = 404; throw e; }
-      seg = { estado: "cerrado", nota, por: yo.nombre, correo: yo.correo, en: hoyChile(), enHora: new Date().toISOString() };
+      seg = { estado: "cerrado", nota, por: yo.nombre, correo: yo.correo, en: hoyChile(), enHora: new Date().toISOString(), ...(d.foto ? { foto: d.foto } : {}) };
       r.seguimiento = r.seguimiento || {}; r.seguimiento[d.item] = seg; return m;
     });
     return json({ ok: true, seguimiento: seg }, 200, h);
@@ -323,7 +344,7 @@ async function handleAdmin(req, env, h, url, path) {
       const correo = limpiar(x.correo, 120).toLowerCase(), nombre = limpiar(x.nombre, 80);
       if (!/^[^@\s]+@puduhue\.cl$/.test(correo) || !nombre || !ROLES.includes(x.rol)) return json({ error: "datos", mensaje: "Revisa los datos de " + (nombre || correo || "una persona") + "." }, 400, h);
       if (lista.some(y => y.correo === correo)) return json({ error: "datos", mensaje: correo + " está repetido." }, 400, h);
-      lista.push({ nombre, correo, rol: x.rol, ...(x.rol === "enc" ? { salas: (x.salas || []).filter(id => salas.some(s => s.id === id)) } : {}) });
+      lista.push({ nombre, correo, rol: x.rol, ...(x.rol === "enc" ? { salas: (x.salas || []).filter(id => salas.some(s => s.id === id)) } : {}), ...(x.cierra === true ? { cierra: true } : {}) }); /* v15 */
     }
     if (!lista.some(y => y.correo === yo.correo && y.rol === "admin")) return json({ error: "datos", mensaje: "No puedes quitarte a ti mismo el acceso de administrador." }, 400, h);
     await actualizarJson(env, "_datos/acceso.json", () => ({ personas: lista, actualizado: new Date().toISOString(), por: yo.correo }));
