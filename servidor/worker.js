@@ -28,7 +28,10 @@ const DEF = {
   ALLOWED_ORIGINS: "https://puduhue.github.io",
 };
 
-const ITEMS = { A: 12, B: 8 };
+/* v13 (09-12-2026): el check list se llena en Puduhue Terreno. Puntos nuevos al final de cada parte (los anteriores conservan su
+   número): A13 nivel de vacío en el manovacuómetro, A14 unidades de ordeña (pezoneras y tubos cortos), B9 pre-enfriador con la
+   temperatura de la leche a la entrada y a la salida de la placa (medida: { entrada, salida } en °C). */
+const ITEMS = { A: 14, B: 9 };
 const ALL_KEYS = Object.entries(ITEMS).flatMap(([s, n]) => Array.from({ length: n }, (_, i) => s + (i + 1)));
 const MAX_FOTO = 1_500_000;
 const MAX_JSON = 60_000;
@@ -369,6 +372,11 @@ async function handle(req, env, h) {
       const it = d.items?.[k]; if (!it) continue;
       if (!["C", "NC", "NA"].includes(it.estado)) return json({ error: "datos", mensaje: "Estado inválido en " + k }, 400, h);
       const o = { estado: it.estado, obs: limpiar(it.obs, 1000) };
+      if (k === "B9" && it.medida && typeof it.medida === "object") { /* v13: temperaturas del pre-enfriador */
+        const t = x => (typeof x === "number" && isFinite(x) && x > -10 && x < 100) ? Math.round(x * 10) / 10 : null;
+        const m = { entrada: t(it.medida.entrada), salida: t(it.medida.salida) };
+        if (m.entrada !== null || m.salida !== null) o.medida = m;
+      }
       if (it.foto) {
         if (typeof it.foto !== "string" || !it.foto.startsWith(fotoPre) || it.foto.includes("..")) return json({ error: "datos", mensaje: "Foto inválida en " + k }, 400, h);
         o.foto = it.foto;
@@ -412,7 +420,7 @@ async function handle(req, env, h) {
       seguimiento: prev?.seguimiento || {},
       ...(prev?.desbloqueo ? { desbloqueo: prev.desbloqueo } : {}),
       creadoEn: prev?.creadoEn || ahora, actualizadoEn: ahora,
-      version: "CL-LEC-01 v02",
+      version: "CL-LEC-01 v03",
     };
     const n = ALL_KEYS.filter(k => items[k]).length;
     doc.estado = n === ALL_KEYS.length ? "completo" : n ? "parcial" : "vacío";
