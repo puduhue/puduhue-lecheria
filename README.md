@@ -9,6 +9,6 @@ versión 268 en adelante, módulo «Ordeña». Esta dirección solo lleva allá:
 - **Servidor** (`servidor/worker.js`): sigue en uso. Cloudflare Worker que valida la clave de cada sala y guarda registros y fotos en
   OneDrive (`Apps de terreno / Check list ordeña`); atiende el panel (`/api/admin/*`) con la lista de autorizados. Se autentica ante
   Microsoft con certificado; la clave privada vive solo como secreto en Cloudflare, nunca en este repositorio. Se publica solo con
-  GitHub Actions al cambiar `servidor/`. Desde la v13, puntos A13, A14 y B9 (con la temperatura de entrada y salida del pre-enfriador).
+  GitHub Actions al cambiar `servidor/`. Desde la v13, puntos A13, A14 y B9 (con la temperatura de entrada y salida del pre-enfriador). Desde la v14: A15 (válvulas drenadoras, 4 fotos), varias fotos por punto (`fotos`), A14 solo los lunes AM, «Después de ordeñar» sin B1, B3 y B8, y el administrador del campo de cada sala (`administrador` en salas.json; sin él, el del último check list).
 
 El código anterior de la app y del panel queda en el historial de este repositorio.
