@@ -33,6 +33,11 @@ const DEF = {
    temperatura de la leche a la entrada y a la salida de la placa (medida: { entrada, salida } en °C). */
 const ITEMS = { A: 14, B: 9 };
 const ALL_KEYS = Object.entries(ITEMS).flatMap(([s, n]) => Array.from({ length: n }, (_, i) => s + (i + 1)));
+/* v14 (09-12-2026): se quitan de «Después de ordeñar» los puntos que no se aplican (B1 suministro eléctrico, B3 agua caliente, B6
+   muestra de antibiótico, B8 aseo de sala y patio). Se siguen aceptando (registros anteriores y correcciones), pero un registro desde
+   QUITADOS_DESDE que no los trae queda completo sin ellos (estadoPartes y estado). */
+const QUITADOS = ["B1", "B3", "B6", "B8"], QUITADOS_DESDE = "2026-12-09";
+const esperados = (S, fecha, items) => ALL_KEYS.filter(k => k[0] === S && (!QUITADOS.includes(k) || items[k] || String(fecha) < QUITADOS_DESDE));
 const MAX_FOTO = 1_500_000;
 const MAX_JSON = 60_000;
 
@@ -422,12 +427,12 @@ async function handle(req, env, h) {
       creadoEn: prev?.creadoEn || ahora, actualizadoEn: ahora,
       version: "CL-LEC-01 v03",
     };
-    const n = ALL_KEYS.filter(k => items[k]).length;
-    doc.estado = n === ALL_KEYS.length ? "completo" : n ? "parcial" : "vacío";
-    doc.estadoPartes = Object.fromEntries(Object.entries(ITEMS).map(([S, tot]) => {
-      const c = Object.keys(items).filter(k => k[0] === S).length;
-      return [S, c === tot ? "completa" : c ? "parcial" : "pendiente"];
+    doc.estadoPartes = Object.fromEntries(Object.keys(ITEMS).map(S => { /* v14: sobre los puntos esperados ese día */
+      const esp = esperados(S, d.fecha, items), c = esp.filter(k => items[k]).length;
+      return [S, c === esp.length ? "completa" : c ? "parcial" : "pendiente"];
     }));
+    const n = Object.keys(items).length;
+    doc.estado = Object.values(doc.estadoPartes).every(e => e === "completa") ? "completo" : n ? "parcial" : "vacío";
     mesDoc.registros[`${d.fecha}_${d.turno}`] = doc;
     return mesDoc;
     });
