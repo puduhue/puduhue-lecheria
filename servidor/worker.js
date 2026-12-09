@@ -31,8 +31,21 @@ const DEF = {
 /* v13 (09-12-2026): el check list se llena en Puduhue Terreno. Puntos nuevos al final de cada parte (los anteriores conservan su
    número): A13 nivel de vacío en el manovacuómetro, A14 unidades de ordeña (pezoneras y tubos cortos), B9 pre-enfriador con la
    temperatura de la leche a la entrada y a la salida de la placa (medida: { entrada, salida } en °C). */
-const ITEMS = { A: 14, B: 9 };
+const ITEMS = { A: 15, B: 9 }; /* v14: A15 válvulas drenadoras (4 fotos) */
 const ALL_KEYS = Object.entries(ITEMS).flatMap(([s, n]) => Array.from({ length: n }, (_, i) => s + (i + 1)));
+/* v14 (09-12-2026): se quitan de «Después de ordeñar» los puntos que no se aplican (B1 suministro eléctrico, B3 agua caliente, B6
+   muestra de antibiótico, B8 aseo de sala y patio). Se siguen aceptando (registros anteriores y correcciones), pero un registro desde
+   QUITADOS_DESDE que no los trae queda completo sin ellos (estadoPartes y estado). */
+const QUITADOS = ["B1", "B3", "B8"], QUITADOS_DESDE = "2026-12-09";
+/* v14: A14 (unidades de ordeña) solo los lunes en el turno AM; A15 (válvulas drenadoras) desde el 10-12-2026. Un registro que ya trae
+   un punto lo conserva. */
+const SOLO = { A14: { dias: [1], turnos: ["AM"] } }, NUEVOS15 = { A15: "2026-12-10" };
+const diaSemana = f => new Date(String(f) + "T12:00:00Z").getUTCDay();
+const esperados = (S, fecha, items, turno) => ALL_KEYS.filter(k => k[0] === S && (items[k] || (
+  (!QUITADOS.includes(k) || String(fecha) < QUITADOS_DESDE) &&
+  (!NUEVOS15[k] || String(fecha) >= NUEVOS15[k]) &&
+  (!SOLO[k] || String(fecha) < QUITADOS_DESDE || (SOLO[k].dias.includes(diaSemana(fecha)) && (!turno || SOLO[k].turnos.includes(turno)))))));
+const MAX_FOTOS = 4;
 const MAX_FOTO = 1_500_000;
 const MAX_JSON = 60_000;
 
@@ -181,6 +194,7 @@ function vistaOrdenador(r, dispositivo) {
   return { id: r.id, fecha: r.fecha, turno: r.turno, administrador: r.administrador, partes, items: r.items, estado: r.estado, estadoPartes: r.estadoPartes };
 }
 
+const mesAntes = m => { let [y, n] = m.split("-").map(Number); n--; if (n < 1) { n = 12; y--; } return `${y}-${String(n).padStart(2, "0")}`; };
 /* ---------- panel de administración ---------- */
 const ROLES = ["admin", "sup", "enc"];
 const mesesEntre = (desde, hasta) => { const out = []; let [y, m] = desde.split("-").map(Number); const [yh, mh] = hasta.split("-").map(Number);
@@ -218,7 +232,7 @@ async function handleAdmin(req, env, h, url, path) {
   const esAdmin = yo.rol === "admin";
   const salas = await todasSalas(env);
   const visibles = salas.filter(s => s.activa !== false && (yo.rol !== "enc" || yo.salas.includes(s.id)));
-  const pub = s => ({ id: s.id, nombre: s.nombre, predio: s.predio || "", activa: s.activa !== false, desde: s.desde || "", ...(esAdmin ? { clave: s.clave } : {}) });
+  const pub = s => ({ id: s.id, nombre: s.nombre, predio: s.predio || "", activa: s.activa !== false, desde: s.desde || "", administrador: s.administrador || "", ...(esAdmin ? { clave: s.clave } : {}) });
 
   if (req.method === "GET" && path === "/api/admin/yo") return json({ yo, salas: (esAdmin ? salas : visibles).map(pub), hoy: hoyChile() }, 200, h);
 
@@ -290,6 +304,9 @@ async function handleAdmin(req, env, h, url, path) {
       } else if (d.accion === "reemplazar") {
         const s = j.salas.find(x => x.id === d.salaId); if (!s) { const e = new Error("Sala no encontrada."); e.status = 404; throw e; }
         s.clave = clave(); s.desde = hoyChile();
+      } else if (d.accion === "administrador") { /* v14: administrador del campo de la sala (sale solo en el check list) */
+        const s = j.salas.find(x => x.id === d.salaId); if (!s) { const e = new Error("Sala no encontrada."); e.status = 404; throw e; }
+        s.administrador = limpiar(d.administrador, 80);
       } else { const e = new Error("Acción inválida."); e.status = 400; throw e; }
       j.actualizado = new Date().toISOString(); return j;
     });
@@ -325,9 +342,18 @@ async function handle(req, env, h) {
   const sala = await salaPorClave(env, url.searchParams.get("k"));
   if (path === "/api/ping") return json({ ok: true, hoy: hoyChile() }, 200, h);
   if (!sala) return json({ error: "clave", mensaje: "El código QR de la sala no es válido o fue reemplazado. Pide uno nuevo a la administración." }, 403, h);
-  const publica = { id: sala.id, nombre: sala.nombre, predio: sala.predio || "" };
+  const publica = { id: sala.id, nombre: sala.nombre, predio: sala.predio || "", administrador: sala.administrador || "" };
 
-  if (req.method === "GET" && path === "/api/sala") return json({ sala: publica, hoy: hoyChile() }, 200, h);
+  if (req.method === "GET" && path === "/api/sala") { /* v14: sin administrador fijo, el del último check list de la sala */
+    if (!publica.administrador) try {
+      for (const mes of [hoyChile().slice(0, 7), mesAntes(hoyChile().slice(0, 7))]) {
+        const r = await gGet(env, rutaMes(sala.id, mes)); if (!r) continue;
+        const regs = Object.values((await r.json()).registros || {}).filter(x => x.administrador).sort((a, b) => String(b.actualizadoEn).localeCompare(String(a.actualizadoEn)));
+        if (regs.length) { publica.administrador = regs[0].administrador; break; }
+      }
+    } catch (e) {}
+    return json({ sala: publica, hoy: hoyChile() }, 200, h);
+  }
 
   if (req.method === "GET" && path === "/api/registro") {
     const fecha = url.searchParams.get("fecha"), turno = url.searchParams.get("turno");
@@ -377,9 +403,15 @@ async function handle(req, env, h) {
         const m = { entrada: t(it.medida.entrada), salida: t(it.medida.salida) };
         if (m.entrada !== null || m.salida !== null) o.medida = m;
       }
+      const fotoOk = f => typeof f === "string" && f.startsWith(fotoPre) && !f.includes("..");
       if (it.foto) {
-        if (typeof it.foto !== "string" || !it.foto.startsWith(fotoPre) || it.foto.includes("..")) return json({ error: "datos", mensaje: "Foto inválida en " + k }, 400, h);
+        if (!fotoOk(it.foto)) return json({ error: "datos", mensaje: "Foto inválida en " + k }, 400, h);
         o.foto = it.foto;
+      }
+      if (Array.isArray(it.fotos) && it.fotos.length) { /* v14: varias fotos (A5 dos estanques, A15 cuatro válvulas) */
+        const fs = it.fotos.slice(0, MAX_FOTOS).map(f => f || null);
+        if (fs.some(f => f && !fotoOk(f))) return json({ error: "datos", mensaje: "Foto inválida en " + k }, 400, h);
+        if (fs.some(Boolean)) { o.fotos = fs; if (!o.foto) o.foto = fs.find(Boolean); }
       }
       nuevos[k] = o;
     }
@@ -422,12 +454,12 @@ async function handle(req, env, h) {
       creadoEn: prev?.creadoEn || ahora, actualizadoEn: ahora,
       version: "CL-LEC-01 v03",
     };
-    const n = ALL_KEYS.filter(k => items[k]).length;
-    doc.estado = n === ALL_KEYS.length ? "completo" : n ? "parcial" : "vacío";
-    doc.estadoPartes = Object.fromEntries(Object.entries(ITEMS).map(([S, tot]) => {
-      const c = Object.keys(items).filter(k => k[0] === S).length;
-      return [S, c === tot ? "completa" : c ? "parcial" : "pendiente"];
+    doc.estadoPartes = Object.fromEntries(Object.keys(ITEMS).map(S => { /* v14: sobre los puntos esperados ese día */
+      const esp = esperados(S, d.fecha, items, d.turno), c = esp.filter(k => items[k]).length;
+      return [S, c === esp.length ? "completa" : c ? "parcial" : "pendiente"];
     }));
+    const n = Object.keys(items).length;
+    doc.estado = Object.values(doc.estadoPartes).every(e => e === "completa") ? "completo" : n ? "parcial" : "vacío";
     mesDoc.registros[`${d.fecha}_${d.turno}`] = doc;
     return mesDoc;
     });
