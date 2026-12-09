@@ -1,5 +1,5 @@
 /* Service worker: la app funciona sin señal. Cambiar VERSION en cada publicación. */
-const VERSION = "lec-v12";
+const VERSION = "lec-v13"; /* v13: la app pasó a Puduhue Terreno; index.html y panel/ solo llevan allá */
 /* v12: Lechería y Puduhue Terreno comparten la dirección puduhue.github.io y las cachés son comunes a toda la dirección.
    Cada app borra y lee solo sus cachés: aquí, las que empiezan con «lec-» (antes se borraban todas, también las de Terreno).
    La copia de prueba (carpeta prueba/) usa «prueba-lec-…» y no toca las de la app real. */
