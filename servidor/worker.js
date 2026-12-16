@@ -37,6 +37,8 @@ const ALL_KEYS = Object.entries(ITEMS).flatMap(([s, n]) => Array.from({ length: 
    muestra de antibiótico, B8 aseo de sala y patio). Se siguen aceptando (registros anteriores y correcciones), pero un registro desde
    QUITADOS_DESDE que no los trae queda completo sin ellos (estadoPartes y estado). */
 const QUITADOS = ["B1", "B3", "B8"], QUITADOS_DESDE = "2026-12-09";
+/* v17 (16-12-2026): A4 (equipo electrógeno) quitado desde el 16-12-2026 (el generador se prueba en A16). */
+const QUITADOS_K = { A4: "2026-12-16" };
 /* v14: A14 (unidades de ordeña) solo los lunes en el turno AM; A15 (válvulas drenadoras) desde el 10-12-2026. Un registro que ya trae
    un punto lo conserva. */
 /* v16 (16-12-2026): A16 (ordeñar con el generador, prueba semanal) solo los viernes en el turno AM, desde el 18-12-2026, con las horas
@@ -45,6 +47,7 @@ const SOLO = { A14: { dias: [1], turnos: ["AM"] }, A16: { dias: [5], turnos: ["A
 const diaSemana = f => new Date(String(f) + "T12:00:00Z").getUTCDay();
 const esperados = (S, fecha, items, turno) => ALL_KEYS.filter(k => k[0] === S && (items[k] || (
   (!QUITADOS.includes(k) || String(fecha) < QUITADOS_DESDE) &&
+  (!QUITADOS_K[k] || String(fecha) < QUITADOS_K[k]) &&
   (!NUEVOS15[k] || String(fecha) >= NUEVOS15[k]) &&
   (!SOLO[k] || String(fecha) < QUITADOS_DESDE || (SOLO[k].dias.includes(diaSemana(fecha)) && (!turno || SOLO[k].turnos.includes(turno)))))));
 const MAX_FOTOS = 4;
