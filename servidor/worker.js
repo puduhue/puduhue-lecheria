@@ -431,10 +431,11 @@ async function handle(req, env, h) {
         const m = { entrada: t(it.medida.entrada), salida: t(it.medida.salida) };
         if (m.entrada !== null || m.salida !== null) o.medida = m;
       }
-      if ((k === "A16" || k === "B10") && it.medida && typeof it.medida === "object") { /* v16: horas del horómetro del generador; v18: B10 con las de la mañana */
-        const hv = x => (typeof x === "number" && isFinite(x) && x >= 0 && x < 1e6) ? Math.round(x * 10) / 10 : null;
-        const hs = hv(it.medida.horas), ini = k === "B10" ? hv(it.medida.inicio) : null;
-        if (hs !== null) o.medida = ini !== null ? { horas: hs, inicio: ini } : { horas: hs };
+      if ((k === "A16" || k === "B10") && it.medida && typeof it.medida === "object") { /* v16: horas del horómetro del generador; v18: B10 con las de la mañana; v19: kWh del medidor (kwh) y, en B10, los de la mañana (kwhIni) */
+        const hv = (x, max) => (typeof x === "number" && isFinite(x) && x >= 0 && x < max) ? Math.round(x * 10) / 10 : null;
+        const m = {}, campos = [["horas", 1e6]].concat(k === "B10" ? [["inicio", 1e6]] : [], [["kwh", 1e8]], k === "B10" ? [["kwhIni", 1e8]] : []);
+        for (const [c, max] of campos) { const v = hv(it.medida[c], max); if (v !== null) m[c] = v; }
+        if (Object.keys(m).length) o.medida = m;
       }
       const fotoOk = f => typeof f === "string" && f.startsWith(fotoPre) && !f.includes("..");
       if (it.foto) {
