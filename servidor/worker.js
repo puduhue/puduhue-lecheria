@@ -31,7 +31,7 @@ const DEF = {
 /* v13 (09-12-2026): el check list se llena en Puduhue Terreno. Puntos nuevos al final de cada parte (los anteriores conservan su
    número): A13 nivel de vacío en el manovacuómetro, A14 unidades de ordeña (pezoneras y tubos cortos), B9 pre-enfriador con la
    temperatura de la leche a la entrada y a la salida de la placa (medida: { entrada, salida } en °C). */
-const ITEMS = { A: 15, B: 9 }; /* v14: A15 válvulas drenadoras (4 fotos) */
+const ITEMS = { A: 16, B: 9 }; /* v14: A15 válvulas drenadoras (4 fotos); v16: A16 ordeña con el generador */
 const ALL_KEYS = Object.entries(ITEMS).flatMap(([s, n]) => Array.from({ length: n }, (_, i) => s + (i + 1)));
 /* v14 (09-12-2026): se quitan de «Después de ordeñar» los puntos que no se aplican (B1 suministro eléctrico, B3 agua caliente, B6
    muestra de antibiótico, B8 aseo de sala y patio). Se siguen aceptando (registros anteriores y correcciones), pero un registro desde
@@ -39,7 +39,9 @@ const ALL_KEYS = Object.entries(ITEMS).flatMap(([s, n]) => Array.from({ length: 
 const QUITADOS = ["B1", "B3", "B8"], QUITADOS_DESDE = "2026-12-09";
 /* v14: A14 (unidades de ordeña) solo los lunes en el turno AM; A15 (válvulas drenadoras) desde el 10-12-2026. Un registro que ya trae
    un punto lo conserva. */
-const SOLO = { A14: { dias: [1], turnos: ["AM"] } }, NUEVOS15 = { A15: "2026-12-10" };
+/* v16 (16-12-2026): A16 (ordeñar con el generador, prueba semanal) solo los viernes en el turno AM, desde el 18-12-2026, con las horas
+   del horómetro (medida: { horas }). */
+const SOLO = { A14: { dias: [1], turnos: ["AM"] }, A16: { dias: [5], turnos: ["AM"] } }, NUEVOS15 = { A15: "2026-12-10", A16: "2026-12-18" };
 const diaSemana = f => new Date(String(f) + "T12:00:00Z").getUTCDay();
 const esperados = (S, fecha, items, turno) => ALL_KEYS.filter(k => k[0] === S && (items[k] || (
   (!QUITADOS.includes(k) || String(fecha) < QUITADOS_DESDE) &&
@@ -423,6 +425,10 @@ async function handle(req, env, h) {
         const t = x => (typeof x === "number" && isFinite(x) && x > -10 && x < 100) ? Math.round(x * 10) / 10 : null;
         const m = { entrada: t(it.medida.entrada), salida: t(it.medida.salida) };
         if (m.entrada !== null || m.salida !== null) o.medida = m;
+      }
+      if (k === "A16" && it.medida && typeof it.medida === "object") { /* v16: horas del horómetro del generador */
+        const x = it.medida.horas, hs = (typeof x === "number" && isFinite(x) && x >= 0 && x < 1e6) ? Math.round(x * 10) / 10 : null;
+        if (hs !== null) o.medida = { horas: hs };
       }
       const fotoOk = f => typeof f === "string" && f.startsWith(fotoPre) && !f.includes("..");
       if (it.foto) {
