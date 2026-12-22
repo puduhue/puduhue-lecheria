@@ -58,7 +58,7 @@ const esperados = (S, fecha, items, turno) => ALL_KEYS.filter(k => k[0] === S &&
    si la app leyó una positiva en el turno (app o antes), sigue «No cumple» aunque después se marque negativa.
    Desde TIRA_DESDE, B6 sin tira o sin foto deja «Después de ordeñar» como parcial: no se rechaza, para no perder el control de un
    teléfono con la app sin actualizar. */
-const TIRA_DESDE = "2027-01-01"; /* se fija al publicar */
+const TIRA_DESDE = "9999-12-31"; /* sin fecha todavía: se fija cuando Benja lo diga, igual que ORD_TIRA_DESDE en la app */
 const LINEAS_TIRA = { twin: ["T", "B"], tri: ["T", "S", "B"] };
 function leerTira(t) {
   if (!t || typeof t !== "object" || !LINEAS_TIRA[t.kit] || !["neg", "pos"].includes(t.res)) return null;
