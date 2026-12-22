@@ -53,8 +53,9 @@ const esperados = (S, fecha, items, turno) => ALL_KEYS.filter(k => k[0] === S &&
   (!NUEVOS15[k] || String(fecha) >= NUEVOS15[k]) &&
   (!SOLO[k] || String(fecha) < QUITADOS_DESDE || (SOLO[k].dias.includes(diaSemana(fecha)) && (!turno || SOLO[k].turnos.includes(turno)))))));
 /* v20 (22-12-2026): B6 (muestra de antibiótico) guarda el resultado de la tira, que lee la app en el teléfono de la sala (tira: { kit, res,
-   pos, raz, por, app, intentos }). por: "app" (lo leyó la app) o "persona" (lo marcó quien completa, porque no coincidía o no se pudo
-   leer; en app queda lo que leyó la app). Una tira positiva es siempre «No cumple» y una negativa «Cumple», venga lo que venga en estado.
+   pos, posible, raz, por, app, antes, intentos }). por: "app" (lo leyó la app) o "persona" (lo marcó quien completa, porque no coincidía o no se pudo
+   leer; en app queda lo que leyó la app). Una tira positiva es siempre «No cumple» y una negativa «Cumple», venga lo que venga en estado;
+   si la app leyó una positiva en el turno (app o antes), sigue «No cumple» aunque después se marque negativa.
    Desde TIRA_DESDE, B6 sin tira o sin foto deja «Después de ordeñar» como parcial: no se rechaza, para no perder el control de un
    teléfono con la app sin actualizar. */
 const TIRA_DESDE = "2027-01-01"; /* se fija al publicar */
@@ -66,9 +67,13 @@ function leerTira(t) {
   for (const k of L) { const v = t.raz && t.raz[k]; if (typeof v === "number" && isFinite(v) && v >= 0) raz[k] = Math.min(99, Math.round(v * 100) / 100); }
   const o = { kit: t.kit, res: t.res, pos, por: t.por === "persona" ? "persona" : "app", intentos: Number.isInteger(t.intentos) && t.intentos > 0 ? Math.min(50, t.intentos) : 1 };
   if (Object.keys(raz).length) o.raz = raz;
-  if (o.por === "persona") o.app = ["neg", "pos", "control", "sintira", "dudosa"].includes(t.app) ? t.app : "sintira";
+  if (o.res === "pos" && t.posible === true) o.posible = true; /* una línea casi igual a la de control: se trata como positiva */
+  if (o.por === "persona") o.app = ["neg", "pos", "control", "sintira", "dudosa", "nolee"].includes(t.app) ? t.app : "sintira";
+  if (t.antes === "pos") o.antes = "pos"; /* en este turno la app ya había leído una positiva: aunque después salga negativa, queda por revisar */
   return o;
 }
+/* una positiva de la app no se borra con otra foto ni a mano: queda «No cumple» hasta que alguien la revise */
+const tiraNC = t => t.res === "pos" || t.antes === "pos" || t.app === "pos";
 const faltaTira = (fecha, it) => String(fecha) >= TIRA_DESDE && !(it && it.tira && it.foto);
 const MAX_FOTOS = 4;
 /* v15 (09-12-2026): los hallazgos los cierra solo quien tiene «Cierra hallazgos» (cierra: true en _datos/acceso.json; Benja: «que solo
@@ -467,7 +472,7 @@ async function handle(req, env, h) {
       }
       if (k === "B6" && it.tira) { /* v20 */
         const t = leerTira(it.tira); if (!t) return json({ error: "datos", mensaje: "El resultado de la tira de antibiótico no es válido." }, 400, h);
-        o.tira = t; o.estado = t.res === "pos" ? "NC" : "C";
+        o.tira = t; o.estado = tiraNC(t) ? "NC" : "C";
       }
       nuevos[k] = o;
     }
