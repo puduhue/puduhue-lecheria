@@ -52,6 +52,24 @@ const esperados = (S, fecha, items, turno) => ALL_KEYS.filter(k => k[0] === S &&
   (!QUITADOS_K[k] || String(fecha) < QUITADOS_K[k]) &&
   (!NUEVOS15[k] || String(fecha) >= NUEVOS15[k]) &&
   (!SOLO[k] || String(fecha) < QUITADOS_DESDE || (SOLO[k].dias.includes(diaSemana(fecha)) && (!turno || SOLO[k].turnos.includes(turno)))))));
+/* v20 (22-12-2026): B6 (muestra de antibiótico) guarda el resultado de la tira, que lee la app en el teléfono de la sala (tira: { kit, res,
+   pos, raz, por, app, intentos }). por: "app" (lo leyó la app) o "persona" (lo marcó quien completa, porque no coincidía o no se pudo
+   leer; en app queda lo que leyó la app). Una tira positiva es siempre «No cumple» y una negativa «Cumple», venga lo que venga en estado.
+   Desde TIRA_DESDE, B6 sin tira o sin foto deja «Después de ordeñar» como parcial: no se rechaza, para no perder el control de un
+   teléfono con la app sin actualizar. */
+const TIRA_DESDE = "2027-01-01"; /* se fija al publicar */
+const LINEAS_TIRA = { twin: ["T", "B"], tri: ["T", "S", "B"] };
+function leerTira(t) {
+  if (!t || typeof t !== "object" || !LINEAS_TIRA[t.kit] || !["neg", "pos"].includes(t.res)) return null;
+  const L = LINEAS_TIRA[t.kit], pos = L.filter(k => Array.isArray(t.pos) && t.pos.includes(k)), raz = {};
+  if ((t.res === "pos") !== (pos.length > 0)) return null; /* positiva sin decir a qué, o negativa con algo marcado */
+  for (const k of L) { const v = t.raz && t.raz[k]; if (typeof v === "number" && isFinite(v) && v >= 0) raz[k] = Math.min(99, Math.round(v * 100) / 100); }
+  const o = { kit: t.kit, res: t.res, pos, por: t.por === "persona" ? "persona" : "app", intentos: Number.isInteger(t.intentos) && t.intentos > 0 ? Math.min(50, t.intentos) : 1 };
+  if (Object.keys(raz).length) o.raz = raz;
+  if (o.por === "persona") o.app = ["neg", "pos", "control", "sintira", "dudosa"].includes(t.app) ? t.app : "sintira";
+  return o;
+}
+const faltaTira = (fecha, it) => String(fecha) >= TIRA_DESDE && !(it && it.tira && it.foto);
 const MAX_FOTOS = 4;
 /* v15 (09-12-2026): los hallazgos los cierra solo quien tiene «Cierra hallazgos» (cierra: true en _datos/acceso.json; Benja: «que solo
    pueda Rafa»), y al cerrar se puede subir una foto de la solución (POST /api/admin/foto; seguimiento.foto). */
@@ -447,6 +465,10 @@ async function handle(req, env, h) {
         if (fs.some(f => f && !fotoOk(f))) return json({ error: "datos", mensaje: "Foto inválida en " + k }, 400, h);
         if (fs.some(Boolean)) { o.fotos = fs; if (!o.foto) o.foto = fs.find(Boolean); }
       }
+      if (k === "B6" && it.tira) { /* v20 */
+        const t = leerTira(it.tira); if (!t) return json({ error: "datos", mensaje: "El resultado de la tira de antibiótico no es válido." }, 400, h);
+        o.tira = t; o.estado = t.res === "pos" ? "NC" : "C";
+      }
       nuevos[k] = o;
     }
     let doc;
@@ -489,7 +511,7 @@ async function handle(req, env, h) {
       version: "CL-LEC-01 v03",
     };
     doc.estadoPartes = Object.fromEntries(Object.keys(ITEMS).map(S => { /* v14: sobre los puntos esperados ese día */
-      const esp = esperados(S, d.fecha, items, d.turno), c = esp.filter(k => items[k]).length;
+      const esp = esperados(S, d.fecha, items, d.turno), c = esp.filter(k => items[k] && !(k === "B6" && faltaTira(d.fecha, items[k]))).length; /* v20: sin la tira, B6 no cuenta */
       return [S, c === esp.length ? "completa" : c ? "parcial" : "pendiente"];
     }));
     const n = Object.keys(items).length;
